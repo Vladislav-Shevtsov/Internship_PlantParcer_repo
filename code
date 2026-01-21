@@ -1,0 +1,96 @@
+from docx import Document
+import pandas as pd
+import json
+import os
+
+INPUT_FILE = "input.docx"
+OUT_XLSX = "result.xlsx"
+OUT_JSON = "result.json"
+
+
+def is_bold(run):
+    return run.bold is True
+
+
+def parse_docx(path):
+    doc = Document(path)
+
+    records = []
+    current = {}
+    current_field = None
+    buffer = []
+
+    def save_field():
+        nonlocal buffer
+        if current_field and buffer:
+            text = "".join(buffer).strip()
+            if text:
+                if current_field in current:
+                    if isinstance(current[current_field], list):
+                        current[current_field].append(text)
+                    else:
+                        current[current_field] = [current[current_field], text]
+                else:
+                    current[current_field] = text
+        buffer = []
+
+    def save_record():
+        if current:
+            records.append(current.copy())
+            current.clear()
+
+    for p in doc.paragraphs:
+        for run in p.runs:
+            text = run.text.strip()
+            if not text:
+                continue
+
+            if is_bold(run):
+                # новое поле
+                save_field()
+
+                field = text.rstrip(":").rstrip(".")
+                if field.lower().startswith("статус") and current:
+                    save_record()
+
+                current_field = field
+            else:
+                if current_field:
+                    buffer.append(run.text)
+
+        if current_field:
+            buffer.append("\n")
+
+    save_field()
+    save_record()
+
+    return records
+
+
+def export(records):
+    # JSON
+    with open(OUT_JSON, "w", encoding="utf-8") as f:
+        json.dump(records, f, ensure_ascii=False, indent=2)
+
+    # Excel
+    rows = []
+    for i, r in enumerate(records, start=1):
+        row = {"plant_id": i}
+        for k, v in r.items():
+            if isinstance(v, list):
+                row[k] = "; ".join(v)
+            else:
+                row[k] = v
+        rows.append(row)
+
+    df = pd.DataFrame(rows)
+    df.to_excel(OUT_XLSX, index=False)
+
+
+if __name__ == "__main__":
+    if not os.path.exists(INPUT_FILE):
+        print("input.docx не найден")
+    else:
+        data = parse_docx(INPUT_FILE)
+        export(data)
+        print(f"Готово: {OUT_XLSX}, {OUT_JSON}")
